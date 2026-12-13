@@ -52,20 +52,15 @@ pub fn render(text: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
             continue;
         }
 
-        // heading
+        // heading — standard markdown hides the # markers; only the
+        // styled text is shown in the preview
         if trimmed.starts_with('#') {
             let level = trimmed.chars().take_while(|&c| c == '#').count().min(6);
             let rest = trimmed[level..].trim();
-            out.push(Line::from(vec![
-                Span::styled(
-                    format!("{} ", "#".repeat(level)),
-                    dim_style,
-                ),
-                Span::styled(
-                    rest.to_string(),
-                    Style::new().fg(accent).add_modifier(Modifier::BOLD),
-                ),
-            ]));
+            out.push(Line::from(vec![Span::styled(
+                rest.to_string(),
+                Style::new().fg(accent).add_modifier(Modifier::BOLD),
+            )]));
             out.push(blank());
             continue;
         }
@@ -326,6 +321,20 @@ mod tests {
         let out = render("# Hello\n\nSome **bold** text here.", 40, Theme::Green);
         assert!(out.iter().any(|l| l.spans.iter().any(|s| s.content.contains("Hello"))));
         assert!(out.iter().any(|l| l.spans.iter().any(|s| s.content == "bold")));
+    }
+
+    #[test]
+    fn heading_markers_are_hidden() {
+        let out = render("# Title\n\n## Sub heading\n", 40, Theme::Green);
+        for l in &out {
+            for s in &l.spans {
+                assert!(!s.content.starts_with('#'), "marker leaked: {:?}", s.content);
+            }
+        }
+        assert!(out.iter().any(|l| l.spans.iter().any(|s| s.content == "Title")));
+        assert!(out
+            .iter()
+            .any(|l| l.spans.iter().any(|s| s.content == "Sub heading")));
     }
 
     #[test]
