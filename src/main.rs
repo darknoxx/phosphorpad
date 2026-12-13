@@ -168,7 +168,17 @@ fn run_command(ed: &mut Editor) -> Action {
     let arg = parts.next().unwrap_or("").trim().to_string();
 
     match name.as_str() {
-        "w" | "write" => do_save(ed),
+        "w" | "write" => {
+            if arg.is_empty() {
+                do_save(ed);
+            } else {
+                let p = PathBuf::from(&arg);
+                match ed.save_as(&p) {
+                    Ok(()) => ed.set_message(format!("saved as {}", arg)),
+                    Err(e) => ed.set_message(format!("save failed: {}", e)),
+                }
+            }
+        }
         "q" | "quit" => {
             if ed.dirty {
                 ed.set_message("unsaved changes \u{2014} :wq to force");

@@ -54,6 +54,7 @@ mode, vertical bar in insert mode (requires a terminal supporting DECSCUSR).
 | Command | Action |
 | --- | --- |
 | `:w` | save |
+| `:w <path>` | save as (write to another file, buffer keeps its content) |
 | `:q` | quit |
 | `:wq` | save and quit |
 | `:o <path>` | open a file, or start a new one if it doesn't exist |

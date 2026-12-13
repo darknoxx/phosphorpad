@@ -173,6 +173,14 @@ impl Editor {
         Ok(())
     }
 
+    /// Write the buffer to an arbitrary path and make it the new save target.
+    pub fn save_as(&mut self, path: &Path) -> io::Result<()> {
+        fs::write(path, format!("{}\n", self.lines.join("\n")))?;
+        self.path = Some(path.to_path_buf());
+        self.dirty = false;
+        Ok(())
+    }
+
     fn line_chars(&self) -> Vec<char> {
         self.lines[self.row].chars().collect()
     }
