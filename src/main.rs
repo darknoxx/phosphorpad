@@ -2,11 +2,12 @@ mod app;
 mod markdown;
 mod ui;
 
-use std::io;
+use std::fs;
+use std::io::{self};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use app::{Editor, Mode};
+use app::{note_path, Editor, Mode};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -52,6 +53,15 @@ fn main() -> io::Result<()> {
     if let Some(p) = args.iter().find(|a| !a.starts_with('-')) {
         if let Err(e) = ed.open(Path::new(p)) {
             eprintln!("phosphorpad: could not open {}: {}", p, e);
+        }
+    } else {
+        // no file given: auto-create a timestamped note in <documents>/ppad/
+        match note_path() {
+            Some(path) => match fs::write(&path, "").and_then(|_| ed.open(&path)) {
+                Ok(()) => ed.set_message(format!("new note: {}", path.display())),
+                Err(e) => ed.set_message(format!("could not create note: {}", e)),
+            },
+            None => ed.set_message("no documents dir found — unsaved buffer"),
         }
     }
 
@@ -101,7 +111,9 @@ fn print_usage() {
     println!("OPTIONS:");
     println!("  -h, --help   print this help");
     println!("      --no-splash   skip the splash screen");
-    println!("\nInside the editor, press ? for keybindings.");
+    println!("\nWithout FILE, a new timestamped note is created in");
+    println!("<documents>/ppad/ (XDG user-dirs aware).\n");
+    println!("Inside the editor, press ? for keybindings.");
 }
 
 fn do_save(ed: &mut Editor) {

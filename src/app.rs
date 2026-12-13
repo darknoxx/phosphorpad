@@ -1,7 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -380,5 +380,151 @@ impl Editor {
             self.row -= 1;
             self.col = self.col.min(self.line_len());
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// XDG-aware user directories (language agnostic: works with "Documents",
+// "Dokumente", or whatever the system's user-dirs.dirs defines)
+// ---------------------------------------------------------------------------
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+fn expand_home(value: &str, home: &Path) -> PathBuf {
+    let home_str = home.to_string_lossy().to_string();
+    let home_trimmed = home_str.trim_end_matches('/').to_string();
+    let value = value.trim();
+    if value == "$HOME" || value == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = value.strip_prefix("$HOME/") {
+        return PathBuf::from(format!("{}/{}", home_trimmed, rest));
+    }
+    if let Some(rest) = value.strip_prefix("~/") {
+        return PathBuf::from(format!("{}/{}", home_trimmed, rest));
+    }
+    PathBuf::from(value)
+}
+
+/// Parse the xdg user-dirs file content for XDG_DOCUMENTS_DIR.
+pub fn parse_xdg_documents(config: &str, home: &Path) -> Option<PathBuf> {
+    for line in config.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("XDG_DOCUMENTS_DIR=") {
+            let p = expand_home(rest.trim().trim_matches('"'), home);
+            if !p.as_os_str().is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// The user's documents directory, honoring XDG user-dirs (e.g. "Dokumente"
+/// on a German system). Falls back to $HOME/Documents.
+pub fn documents_dir() -> Option<PathBuf> {
+    let home = home_dir()?;
+    let config_path = home.join(".config/user-dirs.dirs");
+    if let Ok(content) = fs::read_to_string(&config_path) {
+        if let Some(p) = parse_xdg_documents(&content, &home) {
+            return Some(p);
+        }
+    }
+    Some(home.join("Documents"))
+}
+
+/// Days since the unix epoch -> (year, month, day) in the proleptic Gregorian
+/// calendar (Howard Hinnant's civil_from_days algorithm).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Path for a new timestamped note in <documents>/ppad/, e.g.
+/// note-2026-12-13_1405.md. Avoids collisions by appending -2, -3, ...
+pub fn note_path() -> Option<PathBuf> {
+    let dir = documents_dir().and_then(|d| {
+        let ppad = d.join("ppad");
+        fs::create_dir_all(&ppad).ok()?;
+        Some(ppad)
+    })?;
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let sod = secs.rem_euclid(86_400);
+    let base = format!(
+        "note-{:04}-{:02}-{:02}_{:02}{:02}",
+        y,
+        m,
+        d,
+        sod / 3600,
+        (sod % 3600) / 60
+    );
+    for i in 0..1000 {
+        let name = if i == 0 {
+            format!("{}.md", base)
+        } else {
+            format!("{}-{}.md", base, i + 1)
+        };
+        let p = dir.join(name);
+        if !p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_german_xdg_documents() {
+        let home = Path::new("/home/hans");
+        let cfg = "XDG_DESKTOP_DIR=\"$HOME/\"\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+        assert_eq!(
+            parse_xdg_documents(cfg, home),
+            Some(PathBuf::from("/home/hans/Dokumente"))
+        );
+    }
+
+    #[test]
+    fn parses_english_xdg_documents() {
+        let home = Path::new("/home/noxxboxx");
+        let cfg = "XDG_DOCUMENTS_DIR=\"$HOME/Documents\"\n";
+        assert_eq!(
+            parse_xdg_documents(cfg, home),
+            Some(PathBuf::from("/home/noxxboxx/Documents"))
+        );
+    }
+
+    #[test]
+    fn missing_xdg_entry_falls_through() {
+        let home = Path::new("/home/hans");
+        assert_eq!(parse_xdg_documents("XDG_MUSIC_DIR=\"$HOME/Music\"\n", home), None);
+    }
+
+    #[test]
+    fn civil_from_days_known_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(10_957), (2000, 1, 1));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29)); // leap day
     }
 }

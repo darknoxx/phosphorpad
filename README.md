@@ -21,6 +21,12 @@ phosphorpad [FILE] [OPTIONS]
       --no-splash skip the splash screen
 ```
 
+Starting `phosphorpad` without a file auto-creates a timestamped note
+(`note-2026-12-13_1405.md`) in `<documents>/ppad/`, where `<documents>` is
+resolved via the XDG user-dirs config (`~/.config/user-dirs.dirs`) — so it
+works with `Documents`, `Dokumente`, or any other localized name — falling
+back to `~/Documents`. `:w` saves straight into it.
+
 ## Keys
 
 | Key | Action |
