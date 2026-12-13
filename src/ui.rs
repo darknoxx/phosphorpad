@@ -129,8 +129,9 @@ fn draw_status(f: &mut Frame, area: Rect, ed: &Editor) {
     if ed.mode == Mode::Command {
         let bar = Style::new().bg(accent).fg(Color::Black);
         let caret = if blink { "\u{258E}" } else { " " };
+        // ed.command already starts with ':' — don't add another one
         let line = Line::from(vec![Span::styled(
-            format!(":{}{}", ed.command, caret),
+            format!("{}{}", ed.command, caret),
             bar.add_modifier(Modifier::BOLD),
         )]);
         f.render_widget(Paragraph::new(line).style(bar), area);
