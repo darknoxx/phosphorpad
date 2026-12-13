@@ -11,10 +11,34 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
-use crossterm::{cursor, execute};
+use crossterm::{cursor, execute, Command};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 use ui::{draw, Action};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    Default, // blinking block
+    Block,   // steady block (normal mode)
+    Bar,     // steady vertical bar (insert mode)
+}
+
+struct SetCursorShape(CursorShape);
+
+impl Command for SetCursorShape {
+    fn write_ansi(&self, f: &mut impl std::fmt::Write) -> std::fmt::Result {
+        let code = match self.0 {
+            CursorShape::Default => 0,
+            CursorShape::Block => 2,
+            CursorShape::Bar => 6,
+        };
+        write!(f, "\x1b[{} q", code)
+    }
+}
+
+fn apply_cursor_shape(shape: CursorShape) -> io::Result<()> {
+    execute!(io::stdout(), SetCursorShape(shape))
+}
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,9 +58,11 @@ fn main() -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, cursor::Hide)?;
+    apply_cursor_shape(CursorShape::Block)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
 
     let mut quit = false;
+    let mut last_mode = ed.mode;
     while !quit {
         terminal.draw(|f| draw(f, &mut ed, splash))?;
         if !event::poll(Duration::from_millis(50))? {
@@ -49,6 +75,14 @@ fn main() -> io::Result<()> {
                     continue;
                 }
                 quit = matches!(handle_key(&mut ed, key), Action::Quit);
+                if ed.mode != last_mode {
+                    last_mode = ed.mode;
+                    let shape = match ed.mode {
+                        Mode::Insert => CursorShape::Bar,
+                        _ => CursorShape::Block,
+                    };
+                    let _ = apply_cursor_shape(shape);
+                }
             }
             Event::Resize(_, _) => {}
             _ => {}
@@ -56,6 +90,7 @@ fn main() -> io::Result<()> {
     }
 
     disable_raw_mode()?;
+    let _ = apply_cursor_shape(CursorShape::Default);
     execute!(io::stdout(), LeaveAlternateScreen, cursor::Show)?;
     Ok(())
 }

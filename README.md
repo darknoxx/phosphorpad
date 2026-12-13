@@ -40,6 +40,9 @@ phosphorpad [FILE] [OPTIONS]
 | `Ctrl-C` | quit |
 | `?` | help overlay |
 
+Like vim, the cursor shape changes with the mode: steady block in normal
+mode, vertical bar in insert mode (requires a terminal supporting DECSCUSR).
+
 ### Ex commands
 
 | Command | Action |
