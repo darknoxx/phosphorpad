@@ -3,7 +3,7 @@ mod markdown;
 mod ui;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use app::{Editor, Mode};
@@ -143,10 +143,25 @@ fn run_command(ed: &mut Editor) -> Action {
             if arg.is_empty() {
                 ed.set_message("usage: :o <path>");
             } else {
-                match ed.open(Path::new(&arg)) {
-                    Ok(()) => ed.set_message(format!("opened {}", arg)),
-                    Err(e) => ed.set_message(format!("open failed: {}", e)),
+                let p = Path::new(&arg);
+                if p.exists() {
+                    match ed.open(p) {
+                        Ok(()) => ed.set_message(format!("opened {}", arg)),
+                        Err(e) => ed.set_message(format!("open failed: {}", e)),
+                    }
+                } else {
+                    ed.reset(Some(p.to_path_buf()));
+                    ed.set_message(format!("new file {} \u{2014} :w to save", arg));
                 }
+            }
+        }
+        "n" | "new" => {
+            if arg.is_empty() {
+                ed.reset(None);
+                ed.set_message("new buffer \u{2014} use :w <name> or :o <path> to save");
+            } else {
+                ed.reset(Some(PathBuf::from(&arg)));
+                ed.set_message(format!("new file {} \u{2014} :w to save", arg));
             }
         }
         "theme" | "t" => {

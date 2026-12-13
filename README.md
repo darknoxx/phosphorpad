@@ -47,7 +47,8 @@ phosphorpad [FILE] [OPTIONS]
 | `:w` | save |
 | `:q` | quit |
 | `:wq` | save and quit |
-| `:o <path>` | open a file |
+| `:o <path>` | open a file, or start a new one if it doesn't exist |
+| `:n [path]` | new empty file (optionally with a name) |
 | `:theme` | cycle phosphor theme |
 | `:help` | open help |
 

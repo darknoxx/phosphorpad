@@ -130,6 +130,19 @@ impl Editor {
         }
     }
 
+    pub fn reset(&mut self, path: Option<PathBuf>) {
+        self.lines = vec![String::new()];
+        self.row = 0;
+        self.col = 0;
+        self.top = 0;
+        self.left = 0;
+        self.preview_top = 0;
+        self.path = path;
+        self.dirty = false;
+        self.undo.clear();
+        self.redo.clear();
+    }
+
     pub fn open(&mut self, path: &Path) -> io::Result<()> {
         let text = fs::read_to_string(path)?;
         let text = text.replace("\r\n", "\n").replace('\r', "\n");

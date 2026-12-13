@@ -171,11 +171,12 @@ fn draw_status(f: &mut Frame, area: Rect, ed: &Editor) {
     f.render_widget(Paragraph::new(Line::from(spans)).style(bar), area);
 }
 
-const HELP_KEYS: [(&str, &str); 17] = [
+const HELP_KEYS: [(&str, &str); 18] = [
     ("i / a / o", "insert mode"),
     ("Esc", "normal mode"),
     (":w  :q  :wq", "save / quit / save+quit"),
-    (":o <path>", "open a file"),
+    (":o <path>", "open or create a file"),
+    (":n [path]", "new empty file"),
     (":theme", "cycle phosphor theme"),
     ("?", "toggle this help"),
     ("hjkl / arrows", "move cursor"),
