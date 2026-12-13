@@ -32,11 +32,14 @@ pub fn render(text: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
         }
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             in_fence = true;
+            if !out.is_empty() && !is_blank(out.last().unwrap()) {
+                out.push(blank());
+            }
             continue;
         }
 
         if trimmed.is_empty() {
-            let prev_blank = out.last().map_or(true, is_blank);
+            let prev_blank = out.last().is_none_or(is_blank);
             if !prev_blank {
                 out.push(blank());
             }
@@ -171,11 +174,22 @@ fn inline_spans(text: &str, theme: Theme) -> Vec<Span<'static>> {
                 continue;
             }
         }
-        // italic *text*
-        if c == '*' || c == '_' {
+        // italic *text* / _text_ — underscores only count at word
+        // boundaries, so identifiers like snake_case stay literal
+        let opens_emphasis = c == '*'
+            || (c == '_'
+                && chars.get(i + 1) != Some(&'_')
+                && chars
+                    .get(i.saturating_sub(1))
+                    .is_none_or(|p| !p.is_alphanumeric()));
+        if opens_emphasis {
             if let Some(close) = find_char(&chars, i + 1, c) {
                 let inner: String = chars[i + 1..close].iter().collect();
-                if !inner.is_empty() {
+                let closes_emphasis = c == '*'
+                    || chars
+                        .get(close + 1)
+                        .is_none_or(|n| !n.is_alphanumeric());
+                if !inner.is_empty() && closes_emphasis {
                     flush!();
                     spans.push(Span::styled(
                         inner,
@@ -251,7 +265,7 @@ fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
     let mut tokens: Vec<(String, Style)> = Vec::new();
     for sp in spans {
         let mut cur = String::new();
-        let mut cur_space = sp.content.chars().next().map_or(false, |c| c == ' ');
+        let mut cur_space = sp.content.starts_with(' ');
         for ch in sp.content.chars() {
             let is_space = ch == ' ';
             if is_space != cur_space && !cur.is_empty() {
@@ -353,5 +367,34 @@ mod tests {
         let md = "```\nlet x = 1;\n```\nafter";
         let out = render(md, 30, Theme::Paper);
         assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn underscores_inside_words_stay_literal() {
+        let out = render("call snake_case_name() now", 40, Theme::Green);
+        let italic: Vec<String> = out
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .filter(|s| s.style.add_modifier.contains(Modifier::ITALIC))
+            .map(|s| s.content.to_string())
+            .collect();
+        assert!(italic.is_empty(), "unexpected italics: {:?}", italic);
+        let plain: String = out
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .map(|s| s.content.to_string())
+            .collect();
+        assert!(plain.contains("snake_case_name"));
+    }
+
+    #[test]
+    fn underscore_emphasis_works_at_word_boundaries() {
+        let out = render("this is _emphasised_ text", 40, Theme::Green);
+        assert!(out.iter().any(|l| {
+            l.spans.iter().any(|s| {
+                s.content == "emphasised"
+                    && s.style.add_modifier.contains(Modifier::ITALIC)
+            })
+        }));
     }
 }

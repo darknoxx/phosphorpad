@@ -3,7 +3,7 @@ mod markdown;
 mod ui;
 
 use std::fs;
-use std::io::{self};
+use std::io;
 use std::time::Duration;
 
 use app::{expand_user_path, note_path, resolve_note_path, Editor, Mode};
@@ -85,8 +85,19 @@ fn main() -> io::Result<()> {
     }
 
     enable_raw_mode()?;
+    // Restore the terminal if the app panics, so the shell stays usable.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, cursor::Show);
+        default_hook(info);
+    }));
+
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, cursor::Hide)?;
+    // Cursor visibility is managed per frame by ratatui: it shows the real
+    // cursor on frames where we set a position (the editor pane) and hides
+    // it on frames without one (the splash). Don't touch it manually here.
+    execute!(stdout, EnterAlternateScreen)?;
     apply_cursor_shape(CursorShape::Block)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
 
@@ -100,7 +111,11 @@ fn main() -> io::Result<()> {
         match event::read()? {
             Event::Key(key) => {
                 if splash {
-                    splash = false;
+                    if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
+                        quit = true;
+                    } else {
+                        splash = false;
+                    }
                     continue;
                 }
                 quit = matches!(handle_key(&mut ed, key), Action::Quit);
@@ -147,8 +162,22 @@ fn do_save(ed: &mut Editor) {
     }
 }
 
+/// Quit safely: refuse to exit while the buffer has unsaved changes.
+/// Discarding is only possible via the explicit `:q!`.
+fn try_quit(ed: &mut Editor) -> Action {
+    if ed.dirty {
+        ed.set_message("unsaved changes \u{2014} :w to save, :q! to discard");
+        Action::Continue
+    } else {
+        Action::Quit
+    }
+}
+
 fn handle_key(ed: &mut Editor, key: KeyEvent) -> Action {
     if ed.show_help {
+        if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
+            return try_quit(ed);
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') => ed.show_help = false,
             _ => {}
@@ -172,7 +201,7 @@ fn handle_command_key(ed: &mut Editor, key: KeyEvent) -> Action {
         (KeyCode::Backspace, _) => {
             ed.command.pop();
         }
-        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return try_quit(ed),
         (KeyCode::Char(c), KeyModifiers::NONE | KeyModifiers::SHIFT) => ed.command.push(c),
         _ => {}
     }
@@ -206,13 +235,8 @@ fn run_command(ed: &mut Editor) -> Action {
                 }
             }
         }
-        "q" | "quit" => {
-            if ed.dirty {
-                ed.set_message("unsaved changes \u{2014} :wq to force");
-            } else {
-                return Action::Quit;
-            }
-        }
+        "q" | "quit" => return try_quit(ed),
+        "q!" | "quit!" => return Action::Quit,
         "wq" | "x" => {
             if ed.path.is_none() {
                 ed.set_message("no filename \u{2014} use :o <file>");
@@ -281,7 +305,7 @@ fn handle_normal_key(ed: &mut Editor, key: KeyEvent) -> Action {
                 ed.command = ":".to_string();
             }
             (KeyCode::Char('?'), KeyModifiers::NONE) => ed.show_help = true,
-            (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+            (KeyCode::Char('c'), KeyModifiers::CONTROL) => return try_quit(ed),
             _ => {}
         }
         return Action::Continue;
@@ -308,7 +332,7 @@ fn handle_normal_key(ed: &mut Editor, key: KeyEvent) -> Action {
     }
 
     match (key.code, key.modifiers) {
-        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return try_quit(ed),
         (KeyCode::Char('s'), KeyModifiers::CONTROL) => do_save(ed),
         (KeyCode::Char('r'), KeyModifiers::CONTROL) => ed.redo(),
         (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
@@ -398,7 +422,7 @@ fn handle_insert_key(ed: &mut Editor, key: KeyEvent) -> Action {
         (KeyCode::Backspace, _) => ed.backspace(),
         (KeyCode::Delete, _) => ed.delete_forward(),
         (KeyCode::Tab, _) => ed.insert_str("    "),
-        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return try_quit(ed),
         (KeyCode::Char('s'), KeyModifiers::CONTROL) => do_save(ed),
         (KeyCode::Char(c), KeyModifiers::NONE | KeyModifiers::SHIFT) => ed.insert_char(c),
         (KeyCode::Up, _) => ed.move_up(),
@@ -413,4 +437,37 @@ fn handle_insert_key(ed: &mut Editor, key: KeyEvent) -> Action {
         _ => {}
     }
     Action::Continue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirty_editor() -> Editor {
+        let mut ed = Editor::new();
+        ed.insert_str("unsaved text");
+        ed
+    }
+
+    #[test]
+    fn quit_succeeds_when_clean() {
+        let mut ed = Editor::new();
+        ed.command = ":q".to_string();
+        assert!(matches!(run_command(&mut ed), Action::Quit));
+    }
+
+    #[test]
+    fn quit_warns_when_dirty() {
+        let mut ed = dirty_editor();
+        ed.command = ":q".to_string();
+        assert!(matches!(run_command(&mut ed), Action::Continue));
+        assert!(ed.message.as_deref().unwrap().contains("unsaved"));
+    }
+
+    #[test]
+    fn bang_quit_discards_and_exits() {
+        let mut ed = dirty_editor();
+        ed.command = ":q!".to_string();
+        assert!(matches!(run_command(&mut ed), Action::Quit));
+    }
 }

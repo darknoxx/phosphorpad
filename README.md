@@ -48,9 +48,10 @@ name, the old note file is removed — the new file is the note from then on.
 | `x` | delete char |
 | `u` / `Ctrl-R` | undo / redo |
 | `Tab` | toggle pane focus (scroll preview with `j`/`k`) |
+| `PgUp` / `PgDn` | full-page cursor move |
 | `Ctrl-S` | save |
-| `Ctrl-D` / `Ctrl-U` | half-page scroll |
-| `Ctrl-C` | quit |
+| `Ctrl-D` / `Ctrl-U` | half-page move (cursor / preview) |
+| `Ctrl-C` | safe quit (refuses while unsaved changes exist) |
 | `?` | help overlay |
 
 Like vim, the cursor shape changes with the mode: steady block in normal
@@ -62,7 +63,8 @@ mode, vertical bar in insert mode (requires a terminal supporting DECSCUSR).
 | --- | --- |
 | `:w` | save |
 | `:w <path>` | save as (write to another file, buffer keeps its content; if the buffer was the auto-created startup note, that note file is removed) |
-| `:q` | quit |
+| `:q` | quit (refuses while unsaved changes exist) |
+| `:q!` | force quit, discarding unsaved changes |
 | `:wq` | save and quit |
 | `:o <path>` | open a file, or start a new one if it doesn't exist |
 | `:n [path]` | new empty file (optionally with a name) |

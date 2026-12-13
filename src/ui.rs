@@ -162,7 +162,12 @@ fn draw_status(f: &mut Frame, area: Rect, ed: &Editor) {
         .map(|s| s.content.chars().count())
         .sum();
 
-    let right = ed.message.clone().unwrap_or_else(|| ":? help".to_string());
+    let mut right = ed.message.clone().unwrap_or_else(|| ":? help".to_string());
+    // Keep the message inside the bar so it never gets cut off.
+    let avail = area.width.saturating_sub((left_w + 1) as u16) as usize;
+    if right.chars().count() > avail {
+        right = right.chars().take(avail).collect();
+    }
     let right_w = right.chars().count();
     let pad = area.width.saturating_sub((left_w + right_w + 1) as u16) as usize;
 
@@ -172,16 +177,17 @@ fn draw_status(f: &mut Frame, area: Rect, ed: &Editor) {
     f.render_widget(Paragraph::new(Line::from(spans)).style(bar), area);
 }
 
-const HELP_KEYS: [(&str, &str); 19] = [
+const HELP_KEYS: [(&str, &str); 20] = [
     ("i / a / o", "insert mode"),
     ("Esc", "normal mode"),
-    (":w  :q  :wq", "save / quit / save+quit"),
+    (":w  :q  :q!  :wq", "save / quit / force / save+quit"),
     (":w <path>", "save as → notes dir"),
     (":o <path>", "open or create a file"),
     (":n [path]", "new empty file"),
     (":theme", "cycle phosphor theme"),
     ("?", "toggle this help"),
     ("hjkl / arrows", "move cursor"),
+    ("PgUp / PgDn", "full page cursor move"),
     ("w b e  0 $", "word / line moves"),
     ("gg / G", "top / bottom"),
     ("dd", "delete line"),
@@ -190,14 +196,15 @@ const HELP_KEYS: [(&str, &str); 19] = [
     ("u / Ctrl-R", "undo / redo"),
     ("Tab", "switch pane focus"),
     ("Ctrl-S", "save"),
-    ("Ctrl-D / Ctrl-U", "scroll half page"),
-    ("Ctrl-C", "quit"),
+    ("Ctrl-D / Ctrl-U", "half page move"),
+    ("Ctrl-C", "quit (asks if unsaved)"),
 ];
 
 fn draw_help(f: &mut Frame, ed: &Editor) {
     let area = f.area();
     let w = 54usize.min(area.width as usize).saturating_sub(2).max(24);
-    let h = (HELP_KEYS.len() + 4).min(area.height as usize).saturating_sub(2).max(6);
+    // box height = entries + trailing blank + prompt + 2 border rows
+    let h = (HELP_KEYS.len() + 4).min(area.height as usize).max(6);
     let x = area.x + area.width.saturating_sub(w as u16) / 2;
     let y = area.y + area.height.saturating_sub(h as u16) / 2;
     let popup = Rect {
@@ -217,7 +224,7 @@ fn draw_help(f: &mut Frame, ed: &Editor) {
     let inner = block.inner(popup);
     f.render_widget(block, popup);
 
-    let mut lines = vec![Line::from("")];
+    let mut lines: Vec<Line> = Vec::new();
     for (k, d) in HELP_KEYS {
         lines.push(Line::from(vec![
             Span::styled(
@@ -233,6 +240,8 @@ fn draw_help(f: &mut Frame, ed: &Editor) {
         inner.width as usize,
         ed.theme.dim_style(),
     ));
+    // On short terminals drop whole lines instead of clipping mid-line.
+    lines.truncate(inner.height as usize);
     f.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -269,7 +278,8 @@ fn draw_splash(f: &mut Frame, ed: &Editor) {
     let banner = banner_lines("PHOSPHORPAD");
     let bw = banner.first().map_or(0, |l| l.chars().count());
     let w = (bw + 4).min(area.width as usize).max(20);
-    let h = 11usize.min(area.height as usize).max(6);
+    // box height = blank + banner(5) + blank + subtitle + version + blank + prompt + 2 borders
+    let h = 13usize.min(area.height as usize).max(6);
     let x = area.x + area.width.saturating_sub(w as u16) / 2;
     let y = area.y + area.height.saturating_sub(h as u16) / 2;
     let popup = Rect {
@@ -297,7 +307,7 @@ fn draw_splash(f: &mut Frame, ed: &Editor) {
         Style::new().fg(ed.theme.base()),
     ));
     lines.push(centered(
-        "v0.1.0",
+        &format!("v{}", env!("CARGO_PKG_VERSION")),
         inner.width as usize,
         ed.theme.dim_style(),
     ));
@@ -311,5 +321,7 @@ fn draw_splash(f: &mut Frame, ed: &Editor) {
     } else {
         lines.push(Line::from(""));
     }
+    // On short terminals drop whole lines instead of clipping mid-line.
+    lines.truncate(inner.height as usize);
     f.render_widget(Paragraph::new(lines), inner);
 }

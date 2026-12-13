@@ -387,6 +387,10 @@ impl Editor {
     }
 
     pub fn word_end(&mut self) {
+        // Already at (or past) the last character — nowhere to move.
+        if self.col + 1 >= self.line_len() {
+            return;
+        }
         let chars = self.line_chars();
         let mut i = self.col + 1;
         while i < chars.len() && chars[i].is_whitespace() {
@@ -395,7 +399,7 @@ impl Editor {
         while i < chars.len() && !chars[i].is_whitespace() {
             i += 1;
         }
-        self.col = i.saturating_sub(1).min(chars.len().saturating_sub(1));
+        self.col = i - 1; // i > self.col >= 0 and i <= chars.len()
     }
 
     pub fn move_down(&mut self) {
@@ -649,5 +653,20 @@ mod tests {
     fn resolve_tilde_is_expanded() {
         let home = home_dir().unwrap();
         assert_eq!(resolve_note_path("~/x.md"), home.join("x.md"));
+    }
+
+    #[test]
+    fn word_end_moves_to_word_end_and_stops_at_eol() {
+        let mut ed = Editor::new();
+        ed.lines = vec!["ab cd".to_string()];
+        ed.col = 0;
+        ed.word_end();
+        assert_eq!(ed.col, 1); // end of "ab"
+        ed.col = 2; // on the space
+        ed.word_end();
+        assert_eq!(ed.col, 4); // end of "cd"
+        ed.col = 5; // already at the line end
+        ed.word_end();
+        assert_eq!(ed.col, 5); // stays put
     }
 }
