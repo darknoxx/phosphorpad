@@ -1,0 +1,58 @@
+# phosphorpad
+
+A retro CRT-phosphor styled markdown editor for the terminal, written in Rust
+with [ratatui](https://github.com/ratatui/ratatui).
+
+Split-pane editing: vim-like editor on the left, live markdown preview on the
+right. Pick your phosphor: **green**, **amber**, or **paper white**.
+
+## Build & run
+
+```sh
+cargo run --release -- sample.md
+```
+
+## Usage
+
+```
+phosphorpad [FILE] [OPTIONS]
+
+  -h, --help      print help
+      --no-splash skip the splash screen
+```
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| `i` `a` `o` `O` | enter insert mode |
+| `Esc` | back to normal mode |
+| `h j k l` / arrows | move |
+| `w b e` `0 $` | word / line-end moves |
+| `gg` / `G` | top / bottom |
+| `dd` | delete line |
+| `yy` / `p` | yank / paste line |
+| `x` | delete char |
+| `u` / `Ctrl-R` | undo / redo |
+| `Tab` | toggle pane focus (scroll preview with `j`/`k`) |
+| `Ctrl-S` | save |
+| `Ctrl-D` / `Ctrl-U` | half-page scroll |
+| `Ctrl-C` | quit |
+| `?` | help overlay |
+
+### Ex commands
+
+| Command | Action |
+| --- | --- |
+| `:w` | save |
+| `:q` | quit |
+| `:wq` | save and quit |
+| `:o <path>` | open a file |
+| `:theme` | cycle phosphor theme |
+| `:help` | open help |
+
+## Markdown support
+
+Headings, bold, italic, inline code, links, blockquotes, ordered/unordered
+lists, fenced code blocks and horizontal rules — all rendered live with
+phosphor-colored ANSI styling and word wrapping.

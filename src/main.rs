@@ -1,0 +1,316 @@
+mod app;
+mod markdown;
+mod ui;
+
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+use app::{Editor, Mode};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use crossterm::{cursor, execute};
+use ratatui::backend::CrosstermBackend;
+use ratatui::Terminal;
+use ui::{draw, Action};
+
+fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        print_usage();
+        return Ok(());
+    }
+
+    let mut ed = Editor::new();
+    let mut splash = !args.iter().any(|a| a == "--no-splash");
+    if let Some(p) = args.iter().find(|a| !a.starts_with('-')) {
+        if let Err(e) = ed.open(Path::new(p)) {
+            eprintln!("phosphorpad: could not open {}: {}", p, e);
+        }
+    }
+
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen, cursor::Hide)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+
+    let mut quit = false;
+    while !quit {
+        terminal.draw(|f| draw(f, &mut ed, splash))?;
+        if !event::poll(Duration::from_millis(50))? {
+            continue;
+        }
+        match event::read()? {
+            Event::Key(key) => {
+                if splash {
+                    splash = false;
+                    continue;
+                }
+                quit = matches!(handle_key(&mut ed, key), Action::Quit);
+            }
+            Event::Resize(_, _) => {}
+            _ => {}
+        }
+    }
+
+    disable_raw_mode()?;
+    execute!(io::stdout(), LeaveAlternateScreen, cursor::Show)?;
+    Ok(())
+}
+
+fn print_usage() {
+    println!("phosphorpad \u{2014} retro CRT phosphor markdown editor\n");
+    println!("USAGE: phosphorpad [FILE] [OPTIONS]\n");
+    println!("OPTIONS:");
+    println!("  -h, --help   print this help");
+    println!("      --no-splash   skip the splash screen");
+    println!("\nInside the editor, press ? for keybindings.");
+}
+
+fn do_save(ed: &mut Editor) {
+    if ed.path.is_none() {
+        ed.set_message("no filename \u{2014} use :o <file>");
+        return;
+    }
+    match ed.save() {
+        Ok(()) => ed.set_message(format!("saved {}", ed.file_name())),
+        Err(e) => ed.set_message(format!("save failed: {}", e)),
+    }
+}
+
+fn handle_key(ed: &mut Editor, key: KeyEvent) -> Action {
+    if ed.show_help {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') => ed.show_help = false,
+            _ => {}
+        }
+        return Action::Continue;
+    }
+    match ed.mode {
+        Mode::Command => handle_command_key(ed, key),
+        Mode::Normal => handle_normal_key(ed, key),
+        Mode::Insert => handle_insert_key(ed, key),
+    }
+}
+
+fn handle_command_key(ed: &mut Editor, key: KeyEvent) -> Action {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, _) => {
+            ed.mode = Mode::Normal;
+            ed.command.clear();
+        }
+        (KeyCode::Enter, _) => return run_command(ed),
+        (KeyCode::Backspace, _) => {
+            ed.command.pop();
+        }
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+        (KeyCode::Char(c), KeyModifiers::NONE | KeyModifiers::SHIFT) => ed.command.push(c),
+        _ => {}
+    }
+    Action::Continue
+}
+
+fn run_command(ed: &mut Editor) -> Action {
+    let cmd = ed.command.trim_start_matches(':').trim().to_string();
+    ed.command.clear();
+    ed.mode = Mode::Normal;
+    let mut parts = cmd.splitn(2, char::is_whitespace);
+    let name = parts.next().unwrap_or("").to_string();
+    let arg = parts.next().unwrap_or("").trim().to_string();
+
+    match name.as_str() {
+        "w" | "write" => do_save(ed),
+        "q" | "quit" => {
+            if ed.dirty {
+                ed.set_message("unsaved changes \u{2014} :wq to force");
+            } else {
+                return Action::Quit;
+            }
+        }
+        "wq" | "x" => {
+            if ed.path.is_none() {
+                ed.set_message("no filename \u{2014} use :o <file>");
+            } else {
+                match ed.save() {
+                    Ok(()) => return Action::Quit,
+                    Err(e) => ed.set_message(format!("save failed: {}", e)),
+                }
+            }
+        }
+        "o" | "e" | "open" => {
+            if arg.is_empty() {
+                ed.set_message("usage: :o <path>");
+            } else {
+                match ed.open(Path::new(&arg)) {
+                    Ok(()) => ed.set_message(format!("opened {}", arg)),
+                    Err(e) => ed.set_message(format!("open failed: {}", e)),
+                }
+            }
+        }
+        "theme" | "t" => {
+            ed.theme = ed.theme.next();
+            ed.set_message(ed.theme.name());
+        }
+        "help" | "h" => ed.show_help = true,
+        "" => {}
+        _ => ed.set_message(format!("unknown command :{}", cmd)),
+    }
+    Action::Continue
+}
+
+fn handle_normal_key(ed: &mut Editor, key: KeyEvent) -> Action {
+    if ed.focus_preview {
+        match (key.code, key.modifiers) {
+            (KeyCode::Tab, _) => ed.focus_preview = false,
+            (KeyCode::Char('j'), KeyModifiers::NONE) | (KeyCode::Down, _) => {
+                ed.preview_top += 1;
+            }
+            (KeyCode::Char('k'), KeyModifiers::NONE) | (KeyCode::Up, _) => {
+                ed.preview_top = ed.preview_top.saturating_sub(1);
+            }
+            (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
+                ed.preview_top += ed.pane_h.max(1);
+            }
+            (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+                ed.preview_top = ed.preview_top.saturating_sub(ed.pane_h.max(1));
+            }
+            (KeyCode::Char(':'), KeyModifiers::NONE) => {
+                ed.mode = Mode::Command;
+                ed.command = ":".to_string();
+            }
+            (KeyCode::Char('?'), KeyModifiers::NONE) => ed.show_help = true,
+            (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+            _ => {}
+        }
+        return Action::Continue;
+    }
+
+    if let Some(p) = ed.pending {
+        ed.pending = None;
+        match (p, key.code) {
+            ('d', KeyCode::Char('d')) => {
+                ed.delete_line();
+                return Action::Continue;
+            }
+            ('y', KeyCode::Char('y')) => {
+                ed.yank_line();
+                return Action::Continue;
+            }
+            ('g', KeyCode::Char('g')) => {
+                ed.row = 0;
+                ed.col = 0;
+                return Action::Continue;
+            }
+            _ => {}
+        }
+    }
+
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+        (KeyCode::Char('s'), KeyModifiers::CONTROL) => do_save(ed),
+        (KeyCode::Char('r'), KeyModifiers::CONTROL) => ed.redo(),
+        (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
+            for _ in 0..(ed.pane_h.max(1) / 2) {
+                ed.move_down();
+            }
+        }
+        (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+            for _ in 0..(ed.pane_h.max(1) / 2) {
+                ed.move_up();
+            }
+        }
+        (KeyCode::PageDown, _) => {
+            for _ in 0..ed.pane_h.max(1) {
+                ed.move_down();
+            }
+        }
+        (KeyCode::PageUp, _) => {
+            for _ in 0..ed.pane_h.max(1) {
+                ed.move_up();
+            }
+        }
+        (KeyCode::Char('i'), KeyModifiers::NONE) => ed.mode = Mode::Insert,
+        (KeyCode::Char('a'), KeyModifiers::NONE) => {
+            let len = ed.lines[ed.row].chars().count();
+            ed.col = (ed.col + 1).min(len);
+            ed.mode = Mode::Insert;
+        }
+        (KeyCode::Char('A'), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+            ed.col = ed.lines[ed.row].chars().count();
+            ed.mode = Mode::Insert;
+        }
+        (KeyCode::Char('o'), KeyModifiers::NONE) => {
+            ed.push_undo();
+            ed.lines.insert(ed.row + 1, String::new());
+            ed.row += 1;
+            ed.dirty = true;
+            ed.mode = Mode::Insert;
+        }
+        (KeyCode::Char('O'), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+            ed.push_undo();
+            ed.lines.insert(ed.row, String::new());
+            ed.dirty = true;
+            ed.mode = Mode::Insert;
+        }
+        (KeyCode::Char('x'), KeyModifiers::NONE) => ed.delete_forward(),
+        (KeyCode::Char('p'), KeyModifiers::NONE) => ed.paste_below(),
+        (KeyCode::Char('u'), KeyModifiers::NONE) => ed.undo(),
+        (KeyCode::Char('h'), KeyModifiers::NONE) | (KeyCode::Left, _) => {
+            ed.col = ed.col.saturating_sub(1);
+        }
+        (KeyCode::Char('l'), KeyModifiers::NONE) | (KeyCode::Right, _) => {
+            let len = ed.lines[ed.row].chars().count();
+            ed.col = (ed.col + 1).min(len);
+        }
+        (KeyCode::Char('k'), KeyModifiers::NONE) | (KeyCode::Up, _) => ed.move_up(),
+        (KeyCode::Char('j'), KeyModifiers::NONE) | (KeyCode::Down, _) => ed.move_down(),
+        (KeyCode::Char('w'), KeyModifiers::NONE) => ed.word_forward(),
+        (KeyCode::Char('b'), KeyModifiers::NONE) => ed.word_back(),
+        (KeyCode::Char('e'), KeyModifiers::NONE) => ed.word_end(),
+        (KeyCode::Char('0'), KeyModifiers::NONE) => ed.col = 0,
+        (KeyCode::Char('$'), KeyModifiers::NONE) => {
+            ed.col = ed.lines[ed.row].chars().count();
+        }
+        (KeyCode::Char('G'), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+            ed.row = ed.lines.len() - 1;
+            ed.col = 0;
+        }
+        (KeyCode::Tab, _) => ed.focus_preview = true,
+        (KeyCode::Char(':'), KeyModifiers::NONE) => {
+            ed.mode = Mode::Command;
+            ed.command = ":".to_string();
+        }
+        (KeyCode::Char('?'), KeyModifiers::NONE) => ed.show_help = true,
+        (KeyCode::Char(c), KeyModifiers::NONE) if matches!(c, 'd' | 'y' | 'g') => {
+            ed.pending = Some(c);
+        }
+        _ => {}
+    }
+    Action::Continue
+}
+
+fn handle_insert_key(ed: &mut Editor, key: KeyEvent) -> Action {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, _) => ed.mode = Mode::Normal,
+        (KeyCode::Enter, _) => ed.insert_newline(),
+        (KeyCode::Backspace, _) => ed.backspace(),
+        (KeyCode::Delete, _) => ed.delete_forward(),
+        (KeyCode::Tab, _) => ed.insert_str("    "),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Action::Quit,
+        (KeyCode::Char('s'), KeyModifiers::CONTROL) => do_save(ed),
+        (KeyCode::Char(c), KeyModifiers::NONE | KeyModifiers::SHIFT) => ed.insert_char(c),
+        (KeyCode::Up, _) => ed.move_up(),
+        (KeyCode::Down, _) => ed.move_down(),
+        (KeyCode::Left, _) => ed.col = ed.col.saturating_sub(1),
+        (KeyCode::Right, _) => {
+            let len = ed.lines[ed.row].chars().count();
+            ed.col = (ed.col + 1).min(len);
+        }
+        (KeyCode::Home, _) => ed.col = 0,
+        (KeyCode::End, _) => ed.col = ed.lines[ed.row].chars().count(),
+        _ => {}
+    }
+    Action::Continue
+}
