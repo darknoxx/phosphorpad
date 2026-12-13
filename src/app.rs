@@ -68,6 +68,9 @@ pub struct Editor {
     pub command: String,
     pub path: Option<PathBuf>,
     pub dirty: bool,
+    /// True while the buffer points at a note auto-created at startup
+    /// (<documents>/ppad/note-*.md). Saving under a new name deletes it.
+    pub auto_note: bool,
     pub theme: Theme,
     pub focus_preview: bool,
     pub preview_top: usize,
@@ -93,6 +96,7 @@ impl Editor {
             command: String::new(),
             path: None,
             dirty: false,
+            auto_note: false,
             theme: Theme::Green,
             focus_preview: false,
             preview_top: 0,
@@ -139,6 +143,7 @@ impl Editor {
         self.preview_top = 0;
         self.path = path;
         self.dirty = false;
+        self.auto_note = false;
         self.undo.clear();
         self.redo.clear();
     }
@@ -158,6 +163,7 @@ impl Editor {
         self.preview_top = 0;
         self.path = Some(path.to_path_buf());
         self.dirty = false;
+        self.auto_note = false;
         self.undo.clear();
         self.redo.clear();
         Ok(())
@@ -174,11 +180,27 @@ impl Editor {
     }
 
     /// Write the buffer to an arbitrary path and make it the new save target.
-    pub fn save_as(&mut self, path: &Path) -> io::Result<()> {
+    /// Returns true if a previous auto-created note was removed by the rename.
+    pub fn save_as(&mut self, path: &Path) -> io::Result<bool> {
         fs::write(path, format!("{}\n", self.lines.join("\n")))?;
-        self.path = Some(path.to_path_buf());
+        let old = self.path.replace(path.to_path_buf());
         self.dirty = false;
-        Ok(())
+        let mut removed = false;
+        if self.auto_note {
+            self.auto_note = false;
+            if let Some(prev) = old {
+                // Compare resolved paths so "same file via different spelling"
+                // never deletes the file we just wrote.
+                let differs = match (fs::canonicalize(&prev), fs::canonicalize(path)) {
+                    (Ok(a), Ok(b)) => a != b,
+                    _ => prev != path,
+                };
+                if differs {
+                    removed = fs::remove_file(&prev).is_ok();
+                }
+            }
+        }
+        Ok(removed)
     }
 
     fn line_chars(&self) -> Vec<char> {
@@ -534,5 +556,56 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(10_957), (2000, 1, 1));
         assert_eq!(civil_from_days(19_782), (2024, 2, 29)); // leap day
+    }
+
+    #[test]
+    fn save_as_removes_auto_note() {
+        let dir = std::env::temp_dir().join(format!("ppad-test-a-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("note-old.md");
+        let new = dir.join("renamed.md");
+        fs::write(&old, "").unwrap();
+        let mut ed = Editor::new();
+        ed.auto_note = true;
+        ed.path = Some(old.clone());
+        ed.lines = vec!["hello".to_string()];
+        let removed = ed.save_as(&new).unwrap();
+        assert!(removed);
+        assert!(new.exists());
+        assert!(!old.exists());
+        assert_eq!(ed.path, Some(new));
+        assert!(!ed.auto_note);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_as_same_path_keeps_file() {
+        let dir = std::env::temp_dir().join(format!("ppad-test-b-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("note.md");
+        fs::write(&p, "").unwrap();
+        let mut ed = Editor::new();
+        ed.auto_note = true;
+        ed.path = Some(p.clone());
+        let removed = ed.save_as(&p).unwrap();
+        assert!(!removed);
+        assert!(p.exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_as_keeps_file_when_not_auto_note() {
+        let dir = std::env::temp_dir().join(format!("ppad-test-c-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("user.md");
+        let new = dir.join("copy.md");
+        fs::write(&old, "content").unwrap();
+        let mut ed = Editor::new();
+        ed.path = Some(old.clone());
+        let removed = ed.save_as(&new).unwrap();
+        assert!(!removed);
+        assert!(old.exists());
+        assert!(new.exists());
+        fs::remove_dir_all(&dir).ok();
     }
 }

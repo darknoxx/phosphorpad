@@ -58,7 +58,10 @@ fn main() -> io::Result<()> {
         // no file given: auto-create a timestamped note in <documents>/ppad/
         match note_path() {
             Some(path) => match fs::write(&path, "").and_then(|_| ed.open(&path)) {
-                Ok(()) => ed.set_message(format!("new note: {}", path.display())),
+                Ok(()) => {
+                    ed.auto_note = true;
+                    ed.set_message(format!("new note: {}", path.display()));
+                }
                 Err(e) => ed.set_message(format!("could not create note: {}", e)),
             },
             None => ed.set_message("no documents dir found — unsaved buffer"),
@@ -174,7 +177,10 @@ fn run_command(ed: &mut Editor) -> Action {
             } else {
                 let p = PathBuf::from(&arg);
                 match ed.save_as(&p) {
-                    Ok(()) => ed.set_message(format!("saved as {}", arg)),
+                    Ok(true) => {
+                        ed.set_message(format!("saved as {} — old note removed", arg))
+                    }
+                    Ok(false) => ed.set_message(format!("saved as {}", arg)),
                     Err(e) => ed.set_message(format!("save failed: {}", e)),
                 }
             }
