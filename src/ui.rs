@@ -176,7 +176,7 @@ const HELP_KEYS: [(&str, &str); 19] = [
     ("i / a / o", "insert mode"),
     ("Esc", "normal mode"),
     (":w  :q  :wq", "save / quit / save+quit"),
-    (":w <path>", "save as"),
+    (":w <path>", "save as → notes dir"),
     (":o <path>", "open or create a file"),
     (":n [path]", "new empty file"),
     (":theme", "cycle phosphor theme"),

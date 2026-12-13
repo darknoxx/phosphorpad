@@ -470,6 +470,29 @@ pub fn documents_dir() -> Option<PathBuf> {
     Some(home.join("Documents"))
 }
 
+/// Expand a leading `~` or `$HOME` in a user-supplied path.
+pub fn expand_user_path(name: &str) -> PathBuf {
+    match home_dir() {
+        Some(home) => expand_home(name, &home),
+        None => PathBuf::from(name),
+    }
+}
+
+/// Resolve a user-supplied file name for opening/saving:
+/// - `~` / `$HOME` prefixes are expanded
+/// - absolute paths are used exactly as given
+/// - relative names are placed in `<documents>/ppad` — ppad's notes home
+pub fn resolve_note_path(name: &str) -> PathBuf {
+    let expanded = expand_user_path(name);
+    if expanded.is_absolute() {
+        return expanded;
+    }
+    match documents_dir() {
+        Some(docs) => docs.join("ppad").join(expanded),
+        None => expanded,
+    }
+}
+
 /// Days since the unix epoch -> (year, month, day) in the proleptic Gregorian
 /// calendar (Howard Hinnant's civil_from_days algorithm).
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -607,5 +630,24 @@ mod tests {
         assert!(old.exists());
         assert!(new.exists());
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resolve_relative_name_goes_to_notes_dir() {
+        let docs = documents_dir().unwrap();
+        let p = resolve_note_path("abc.md");
+        assert_eq!(p, docs.join("ppad").join("abc.md"));
+        assert!(p.is_absolute());
+    }
+
+    #[test]
+    fn resolve_absolute_path_stays() {
+        assert_eq!(resolve_note_path("/tmp/x.md"), PathBuf::from("/tmp/x.md"));
+    }
+
+    #[test]
+    fn resolve_tilde_is_expanded() {
+        let home = home_dir().unwrap();
+        assert_eq!(resolve_note_path("~/x.md"), home.join("x.md"));
     }
 }

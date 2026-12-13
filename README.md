@@ -27,6 +27,13 @@ resolved via the XDG user-dirs config (`~/.config/user-dirs.dirs`) — so it
 works with `Documents`, `Dokumente`, or any other localized name — falling
 back to `~/Documents`. `:w` saves straight into it.
 
+`<documents>/ppad/` is ppad's notes home: every **relative** file name in
+`:w`, `:o` and `:n` (and in the CLI argument) is resolved against it, so
+`:w mydoc.md` always saves to `<documents>/ppad/mydoc.md` no matter which
+directory you launched ppad from. A leading `~` is expanded, and absolute
+paths are honored as given. When you save an auto-created note under a new
+name, the old note file is removed — the new file is the note from then on.
+
 ## Keys
 
 | Key | Action |

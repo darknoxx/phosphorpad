@@ -4,10 +4,9 @@ mod ui;
 
 use std::fs;
 use std::io::{self};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use app::{note_path, Editor, Mode};
+use app::{expand_user_path, note_path, resolve_note_path, Editor, Mode};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -51,8 +50,25 @@ fn main() -> io::Result<()> {
     let mut ed = Editor::new();
     let mut splash = !args.iter().any(|a| a == "--no-splash");
     if let Some(p) = args.iter().find(|a| !a.starts_with('-')) {
-        if let Err(e) = ed.open(Path::new(p)) {
-            eprintln!("phosphorpad: could not open {}: {}", p, e);
+        let direct = expand_user_path(p);
+        if direct.exists() {
+            if let Err(e) = ed.open(&direct) {
+                eprintln!("phosphorpad: could not open {}: {}", p, e);
+            }
+        } else if direct.is_absolute() {
+            eprintln!("phosphorpad: could not open {}: not found", p);
+        } else {
+            // relative name: fall back to ppad's notes home (<documents>/ppad)
+            let note = resolve_note_path(p);
+            if note.exists() {
+                match ed.open(&note) {
+                    Ok(()) => ed.set_message(format!("opened {}", note.display())),
+                    Err(e) => ed.set_message(format!("open failed: {}", e)),
+                }
+            } else {
+                ed.reset(Some(note.clone()));
+                ed.set_message(format!("new file {} \u{2014} :w to save", note.display()));
+            }
         }
     } else {
         // no file given: auto-create a timestamped note in <documents>/ppad/
@@ -115,7 +131,8 @@ fn print_usage() {
     println!("  -h, --help   print this help");
     println!("      --no-splash   skip the splash screen");
     println!("\nWithout FILE, a new timestamped note is created in");
-    println!("<documents>/ppad/ (XDG user-dirs aware).\n");
+    println!("<documents>/ppad/ (XDG user-dirs aware). Relative file names");
+    println!("in FILE, :w, :o and :n resolve to <documents>/ppad/.\n");
     println!("Inside the editor, press ? for keybindings.");
 }
 
@@ -175,12 +192,16 @@ fn run_command(ed: &mut Editor) -> Action {
             if arg.is_empty() {
                 do_save(ed);
             } else {
-                let p = PathBuf::from(&arg);
+                let p = resolve_note_path(&arg);
+                if let Some(parent) = p.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
                 match ed.save_as(&p) {
-                    Ok(true) => {
-                        ed.set_message(format!("saved as {} — old note removed", arg))
-                    }
-                    Ok(false) => ed.set_message(format!("saved as {}", arg)),
+                    Ok(true) => ed.set_message(format!(
+                        "saved as {} — old note removed",
+                        p.display()
+                    )),
+                    Ok(false) => ed.set_message(format!("saved as {}", p.display())),
                     Err(e) => ed.set_message(format!("save failed: {}", e)),
                 }
             }
@@ -206,15 +227,15 @@ fn run_command(ed: &mut Editor) -> Action {
             if arg.is_empty() {
                 ed.set_message("usage: :o <path>");
             } else {
-                let p = Path::new(&arg);
+                let p = resolve_note_path(&arg);
                 if p.exists() {
-                    match ed.open(p) {
-                        Ok(()) => ed.set_message(format!("opened {}", arg)),
+                    match ed.open(&p) {
+                        Ok(()) => ed.set_message(format!("opened {}", p.display())),
                         Err(e) => ed.set_message(format!("open failed: {}", e)),
                     }
                 } else {
-                    ed.reset(Some(p.to_path_buf()));
-                    ed.set_message(format!("new file {} \u{2014} :w to save", arg));
+                    ed.reset(Some(p.clone()));
+                    ed.set_message(format!("new file {} \u{2014} :w to save", p.display()));
                 }
             }
         }
@@ -223,8 +244,9 @@ fn run_command(ed: &mut Editor) -> Action {
                 ed.reset(None);
                 ed.set_message("new buffer \u{2014} use :w <name> or :o <path> to save");
             } else {
-                ed.reset(Some(PathBuf::from(&arg)));
-                ed.set_message(format!("new file {} \u{2014} :w to save", arg));
+                let p = resolve_note_path(&arg);
+                ed.reset(Some(p.clone()));
+                ed.set_message(format!("new file {} \u{2014} :w to save", p.display()));
             }
         }
         "theme" | "t" => {
